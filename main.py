@@ -4,6 +4,20 @@ import sys
 POPCOUNT = bytes(bin(i).count("1") for i in range(256))
 
 
+GEOMETRY = {}
+
+
+def geometry(n):
+    """Peers and lines per size, built once: a batch of 32 puzzles shares its sizes."""
+    got = GEOMETRY.get(n)
+    if got is None:
+        rows = [[r * n + c for c in range(n)] for r in range(n)]
+        cols = [[r * n + c for r in range(n)] for c in range(n)]
+        got = (build_peers(n), rows + cols)
+        GEOMETRY[n] = got
+    return got
+
+
 def build_peers(n):
     n2 = n * n
     peers = []
@@ -28,19 +42,20 @@ def solve(n, givens, ineqs):
     for idx, v in givens:
         dom[idx] = 1 << (v - 1)
 
-    peers = build_peers(n)
-    rows = [[r * n + c for c in range(n)] for r in range(n)]
-    cols = [[r * n + c for r in range(n)] for c in range(n)]
-    lines = rows + cols
+    peers, lines = geometry(n)
 
     pairs = [[] for _ in range(n2)]
     for a, b in ineqs:
         pairs[a].append((a, b))
         pairs[b].append((a, b))
 
-    def propagate(d):
-        stack = list(range(n2))
-        inq = bytearray(b"\x01") * n2
+    def propagate(d, seed=None):
+        # A branch changes one cell, so the queue starts there and the consequences
+        # flow out through peers and inequalities; the root starts with every cell.
+        stack = list(range(n2)) if seed is None else list(seed)
+        inq = bytearray(n2)
+        for c in stack:
+            inq[c] = 1
         while stack:
             c = stack.pop()
             inq[c] = 0
@@ -84,7 +99,7 @@ def solve(n, givens, ineqs):
         return True
 
     def hidden(d):
-        changed = False
+        changed = None
         for cells in lines:
             once = 0
             twice = 0
@@ -98,20 +113,22 @@ def solve(n, givens, ineqs):
                     s = singles & d[c]
                     if s:
                         if s & (s - 1):
-                            return -1
+                            return None
                         if s != d[c]:
                             d[c] = s
-                            changed = True
-        return 1 if changed else 0
+                            if changed is None:
+                                changed = []
+                            changed.append(c)
+        return [] if changed is None else changed
 
-    def settle(d):
+    def settle(d, seed=None):
         while True:
-            if not propagate(d):
+            if not propagate(d, seed):
                 return False
-            h = hidden(d)
-            if h < 0:
+            seed = hidden(d)
+            if seed is None:
                 return False
-            if not h:
+            if not seed:
                 return True
 
     def search(d):
@@ -133,7 +150,7 @@ def solve(n, givens, ineqs):
             m ^= bit
             d2 = d[:]
             d2[best] = bit
-            if settle(d2):
+            if settle(d2, (best,)):
                 r = search(d2)
                 if r is not None:
                     return r
@@ -151,9 +168,11 @@ def main():
     if len(sys.argv) > 2:
         in_path, out_path = sys.argv[1], sys.argv[2]
     else:
-        name = os.listdir("/input")[0]
+        names = sorted(os.listdir("/input"))
+        name = next((x for x in names if x.endswith(".in")), names[0])
         in_path = "/input/" + name
         out_path = "/output/" + (name[:-2] + "out" if name.endswith(".in") else name)
+        os.makedirs("/output", exist_ok=True)
     with open(in_path, "rb") as f:
         vals = list(map(int, f.read().split()))
     p = 0
